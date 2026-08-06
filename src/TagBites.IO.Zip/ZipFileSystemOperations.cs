@@ -14,12 +14,15 @@ namespace TagBites.IO.Zip;
 internal class ZipFileSystemOperations :
     IFileSystemWriteOperations,
     IFileSystemDirectReadWriteOperations,
+    IFileSystemFeatureSupport,
     IDisposable
 {
     private ZipFile File { get; }
 
     public string Kind => KnowFileSystemKind.Zip;
     public string Name => File.Name;
+
+    public FileSystemOperationsFeatures Features => FileSystemOperationsFeatures.LastWriteTimeAttributes | FileSystemOperationsFeatures.HierarchicalDirectories;
 
     public ZipFileSystemOperations(string fullName, string? password = null)
     {
@@ -151,13 +154,28 @@ internal class ZipFileSystemOperations :
 
     public IFileSystemStructureLinkInfo UpdateMetadata(FileSystemStructureLink link, IFileSystemLinkMetadata metadata)
     {
+        var isDirectory = link is DirectoryLink;
+        var entryName = isDirectory ? GetDirectoryCorrectName(link.FullName) : link.FullName;
+
         lock (File)
         {
-            // TODO BJ
-            throw new NotSupportedException();
+            if (metadata.LastWriteTime.HasValue && File.GetEntry(entryName) is { } entry)
+            {
+                entry.DateTime = metadata.LastWriteTime.Value;
 
-            return GetInfo(link.FullName);
+                File.BeginUpdate();
+                File.Delete(entry);
+
+                if (isDirectory)
+                    File.Add(entry);
+                else
+                    File.Add(new ZipEntryDataSource(File, entry), entry);
+
+                File.CommitUpdate();
+            }
         }
+
+        return (isDirectory ? GetDirectoryInfo(link.FullName) : GetFileInfo(link.FullName))!;
     }
 
     private ZipLinkInfo? GetFileInfo(string fullName) => GetInfo(fullName) is { IsDirectory: false } info ? info : null;
@@ -239,5 +257,9 @@ internal class ZipFileSystemOperations :
     private class ZipStaticDataSource(Stream stream) : IStaticDataSource
     {
         public Stream GetSource() => stream;
+    }
+    private class ZipEntryDataSource(ZipFile file, ZipEntry entry) : IStaticDataSource
+    {
+        public Stream GetSource() => file.GetInputStream(entry);
     }
 }
