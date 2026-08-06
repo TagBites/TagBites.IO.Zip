@@ -120,13 +120,32 @@ internal class ZipFileSystemOperations :
     }
     public IFileSystemStructureLinkInfo MoveDirectory(DirectoryLink source, DirectoryLink destination)
     {
+        var sourceName = GetDirectoryCorrectName(source.FullName);
+        var destinationName = GetDirectoryCorrectName(destination.FullName);
+
         lock (File)
         {
-            // TODO BJ
-            throw new NotSupportedException();
+            var entries = GetEntriesUnder(sourceName);
 
-            return GetFileInfo(destination.FullName);
+            File.BeginUpdate();
+            foreach (var entry in entries)
+            {
+                var newName = destinationName + entry.Name.Substring(sourceName.Length);
+
+                if (entry.IsDirectory)
+                    File.AddDirectory(newName);
+                else
+                    File.Add(new ZipEntryDataSource(File, entry), newName, CompressionMethod.Stored);
+            }
+            File.CommitUpdate();
+
+            File.BeginUpdate();
+            foreach (var entry in entries)
+                File.Delete(entry);
+            File.CommitUpdate();
         }
+
+        return GetDirectoryInfo(destination.FullName)!;
     }
     public void DeleteDirectory(DirectoryLink directory, bool recursive)
     {
@@ -195,6 +214,8 @@ internal class ZipFileSystemOperations :
     }
 
     public void Dispose() => ((IDisposable)File).Dispose();
+
+    private List<ZipEntry> GetEntriesUnder(string directoryName) => File.Cast<ZipEntry>().Where(x => x.Name.StartsWith(directoryName, StringComparison.Ordinal)).ToList();
 
     private static string GetDirectoryCorrectName(string fullName)
     {
