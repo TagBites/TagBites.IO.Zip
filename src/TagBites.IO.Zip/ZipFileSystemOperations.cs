@@ -197,12 +197,19 @@ internal class ZipFileSystemOperations :
     }
     public void DeleteDirectory(DirectoryLink directory, bool recursive)
     {
+        var directoryName = GetDirectoryCorrectName(directory.FullName);
+
         _locker.EnterWrite();
         try
         {
+            var entries = GetEntriesUnder(directoryName);
+
+            if (!recursive && entries.Any(x => x.Name != directoryName))
+                throw new IOException("Directory is not empty.");
+
             File.BeginUpdate();
-            var entry = File.GetEntry(GetDirectoryCorrectName(directory.FullName));
-            File.Delete(entry);
+            foreach (var entry in entries)
+                File.Delete(entry);
             File.CommitUpdate();
         }
         finally
