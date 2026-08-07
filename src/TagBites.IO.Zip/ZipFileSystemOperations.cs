@@ -218,7 +218,7 @@ internal class ZipFileSystemOperations :
         try
         {
             return File.Cast<ZipEntry>()
-                .Where(x => x.Name != directoryName && x.Name.StartsWith(directoryName))
+                .Where(x => IsDirectChild(x.Name, directoryName))
                 .Select(x => GetInfo(x.Name, x))
                 .Cast<IFileSystemStructureLinkInfo>()
                 .ToList();
@@ -293,6 +293,15 @@ internal class ZipFileSystemOperations :
     }
     private List<ZipEntry> GetEntriesUnder(string directoryName) => File.Cast<ZipEntry>().Where(x => x.Name.StartsWith(directoryName, StringComparison.Ordinal)).ToList();
 
+
+    private static bool IsDirectChild(string entryName, string directoryName)
+    {
+        if (entryName.Length <= directoryName.Length || !entryName.StartsWith(directoryName, StringComparison.Ordinal))
+            return false;
+
+        var separator = entryName.IndexOf(Path.AltDirectorySeparatorChar, directoryName.Length);
+        return separator == -1 || separator == entryName.Length - 1;
+    }
 
     private static string GetDirectoryCorrectName(string fullName)
     {
