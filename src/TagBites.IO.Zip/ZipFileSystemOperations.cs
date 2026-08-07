@@ -17,6 +17,8 @@ internal class ZipFileSystemOperations :
     IFileSystemFeatureSupport,
     IDisposable
 {
+    private readonly Locker _locker = new();
+
     private ZipFile File { get; }
 
     public string Kind => KnowFileSystemKind.Zip;
@@ -34,33 +36,57 @@ internal class ZipFileSystemOperations :
     }
 
 
-    public IFileSystemStructureLinkInfo? GetLinkInfo(string fullName) => GetInfo(fullName);
+    public IFileSystemStructureLinkInfo? GetLinkInfo(string fullName)
+    {
+        _locker.EnterRead();
+        try
+        {
+            return GetInfo(fullName);
+        }
+        finally
+        {
+            _locker.ExitRead();
+        }
+    }
 
     public void ReadFile(FileLink file, Stream stream)
     {
-        lock (File)
+        _locker.EnterRead();
+        try
         {
-            using var entryStream = ReadFile(file.FullName);
+            using var entryStream = ReadFileCore(file.FullName);
             entryStream.CopyTo(stream);
         }
+        finally
+        {
+            _locker.ExitRead();
+        }
     }
-    private Stream ReadFile(string fullName) => File.GetInputStream(File.GetEntry(fullName));
+    private Stream ReadFileCore(string fullName) => File.GetInputStream(File.GetEntry(fullName));
     public IFileLinkInfo WriteFile(FileLink file, Stream stream, bool overwrite)
     {
         if (stream == null)
             throw new ArgumentNullException(nameof(stream));
 
-        if (!overwrite && File.GetEntry(file.FullName) != null)
+        _locker.EnterWrite();
+        try
+        {
+            WriteFileCore(file.FullName, stream, overwrite);
+            return GetFileInfo(file.FullName)!;
+        }
+        finally
+        {
+            _locker.ExitWrite();
+        }
+    }
+    private void WriteFileCore(string fullName, Stream stream, bool overwrite)
+    {
+        if (!overwrite && File.GetEntry(fullName) != null)
             throw new IOException("File already exists.");
 
-        lock (File)
-        {
-            File.BeginUpdate();
-            File.Add(new ZipStaticDataSource(stream), file.FullName, CompressionMethod.Stored);
-            File.CommitUpdate();
-        }
-
-        return GetFileInfo(file.FullName)!;
+        File.BeginUpdate();
+        File.Add(new ZipStaticDataSource(stream), fullName, CompressionMethod.Stored);
+        File.CommitUpdate();
     }
 
     public FileAccess GetSupportedDirectAccess(FileLink file) => FileAccess.Read;
@@ -69,44 +95,57 @@ internal class ZipFileSystemOperations :
         if (access != FileAccess.Read)
             throw new NotSupportedException();
 
-        Monitor.Enter(File);
+        _locker.EnterRead();
         try
         {
-            var stream = ReadFile(file.FullName);
-
-            return new NotifyOnCloseStream(stream, () => Monitor.Exit(File));
+            return new NotifyOnCloseStream(ReadFileCore(file.FullName), _locker.ExitRead);
         }
         catch
         {
-            Monitor.Exit(File);
+            _locker.ExitRead();
             throw;
         }
     }
 
     public IFileLinkInfo MoveFile(FileLink source, FileLink destination, bool overwrite)
     {
-        lock (File)
+        _locker.EnterWrite();
+        try
         {
-            var stream = ReadFile(source.FullName);
-            WriteFile(destination, stream, overwrite);
-            DeleteFile(source);
-        }
+            var stream = ReadFileCore(source.FullName);
+            WriteFileCore(destination.FullName, stream, overwrite);
+            DeleteFileCore(source.FullName);
 
-        return GetFileInfo(destination.FullName)!;
+            return GetFileInfo(destination.FullName)!;
+        }
+        finally
+        {
+            _locker.ExitWrite();
+        }
     }
     public void DeleteFile(FileLink file)
     {
-        lock (File)
+        _locker.EnterWrite();
+        try
         {
-            File.BeginUpdate();
-            File.Delete(file.FullName);
-            File.CommitUpdate();
+            DeleteFileCore(file.FullName);
         }
+        finally
+        {
+            _locker.ExitWrite();
+        }
+    }
+    private void DeleteFileCore(string fullName)
+    {
+        File.BeginUpdate();
+        File.Delete(fullName);
+        File.CommitUpdate();
     }
 
     public IFileSystemStructureLinkInfo CreateDirectory(DirectoryLink directory)
     {
-        lock (File)
+        _locker.EnterWrite();
+        try
         {
             if (File.GetEntry(GetDirectoryCorrectName(directory.FullName)) == null)
             {
@@ -114,16 +153,21 @@ internal class ZipFileSystemOperations :
                 File.AddDirectory(directory.FullName);
                 File.CommitUpdate();
             }
-        }
 
-        return GetDirectoryInfo(directory.FullName)!;
+            return GetDirectoryInfo(directory.FullName)!;
+        }
+        finally
+        {
+            _locker.ExitWrite();
+        }
     }
     public IFileSystemStructureLinkInfo MoveDirectory(DirectoryLink source, DirectoryLink destination)
     {
         var sourceName = GetDirectoryCorrectName(source.FullName);
         var destinationName = GetDirectoryCorrectName(destination.FullName);
 
-        lock (File)
+        _locker.EnterWrite();
+        try
         {
             var entries = GetEntriesUnder(sourceName);
 
@@ -143,31 +187,45 @@ internal class ZipFileSystemOperations :
             foreach (var entry in entries)
                 File.Delete(entry);
             File.CommitUpdate();
-        }
 
-        return GetDirectoryInfo(destination.FullName)!;
+            return GetDirectoryInfo(destination.FullName)!;
+        }
+        finally
+        {
+            _locker.ExitWrite();
+        }
     }
     public void DeleteDirectory(DirectoryLink directory, bool recursive)
     {
-        lock (File)
+        _locker.EnterWrite();
+        try
         {
             File.BeginUpdate();
             var entry = File.GetEntry(GetDirectoryCorrectName(directory.FullName));
             File.Delete(entry);
             File.CommitUpdate();
         }
+        finally
+        {
+            _locker.ExitWrite();
+        }
     }
     public IList<IFileSystemStructureLinkInfo> GetLinks(DirectoryLink directory, FileSystem.ListingOptions options)
     {
         var directoryName = GetDirectoryCorrectName(directory.FullName);
 
-        lock (File)
+        _locker.EnterRead();
+        try
         {
             return File.Cast<ZipEntry>()
                 .Where(x => x.Name != directoryName && x.Name.StartsWith(directoryName))
                 .Select(x => GetInfo(x.Name, x))
                 .Cast<IFileSystemStructureLinkInfo>()
                 .ToList();
+        }
+        finally
+        {
+            _locker.ExitRead();
         }
     }
 
@@ -176,7 +234,8 @@ internal class ZipFileSystemOperations :
         var isDirectory = link is DirectoryLink;
         var entryName = isDirectory ? GetDirectoryCorrectName(link.FullName) : link.FullName;
 
-        lock (File)
+        _locker.EnterWrite();
+        try
         {
             if (metadata.LastWriteTime.HasValue && File.GetEntry(entryName) is { } entry)
             {
@@ -192,9 +251,13 @@ internal class ZipFileSystemOperations :
 
                 File.CommitUpdate();
             }
-        }
 
-        return (isDirectory ? GetDirectoryInfo(link.FullName) : GetFileInfo(link.FullName))!;
+            return (isDirectory ? GetDirectoryInfo(link.FullName) : GetFileInfo(link.FullName))!;
+        }
+        finally
+        {
+            _locker.ExitWrite();
+        }
     }
 
     private ZipLinkInfo? GetFileInfo(string fullName) => GetInfo(fullName) is { IsDirectory: false } info ? info : null;
@@ -215,7 +278,21 @@ internal class ZipFileSystemOperations :
 
     public void Dispose() => ((IDisposable)File).Dispose();
 
+    private string ComputeMd5(string fullName)
+    {
+        _locker.EnterRead();
+        try
+        {
+            using var stream = ReadFileCore(fullName);
+            return HashHelper.Md5(stream);
+        }
+        finally
+        {
+            _locker.ExitRead();
+        }
+    }
     private List<ZipEntry> GetEntriesUnder(string directoryName) => File.Cast<ZipEntry>().Where(x => x.Name.StartsWith(directoryName, StringComparison.Ordinal)).ToList();
+
 
     private static string GetDirectoryCorrectName(string fullName)
     {
@@ -247,10 +324,7 @@ internal class ZipFileSystemOperations :
                     return FileHash.Empty;
 
                 if (field.IsEmpty)
-                {
-                    using var stream = Owner.ReadFile(FullName);
-                    field = new FileHash(FileHashAlgorithm.Md5, HashHelper.Md5(stream));
-                }
+                    field = new FileHash(FileHashAlgorithm.Md5, Owner.ComputeMd5(FullName));
 
                 return field;
             }
