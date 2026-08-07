@@ -269,7 +269,15 @@ internal class ZipFileSystemOperations :
 
     private ZipLinkInfo? GetFileInfo(string fullName) => GetInfo(fullName) is { IsDirectory: false } info ? info : null;
     private ZipLinkInfo? GetDirectoryInfo(string fullName) => GetInfo(GetDirectoryCorrectName(fullName)) is { IsDirectory: true } info ? info : null;
-    private ZipLinkInfo? GetInfo(string fullName) => File.GetEntry(fullName) is { } item ? GetInfo(fullName, item) : null;
+    private ZipLinkInfo? GetInfo(string fullName)
+    {
+        if (File.GetEntry(fullName) is { } item)
+            return GetInfo(fullName, item);
+
+        return File.GetEntry(GetDirectoryCorrectName(fullName)) is { } directory
+            ? GetInfo(fullName, directory)
+            : null;
+    }
     private ZipLinkInfo GetInfo(string fullPath, ZipEntry line)
     {
         var item = new ZipLinkInfo(this, fullPath)
