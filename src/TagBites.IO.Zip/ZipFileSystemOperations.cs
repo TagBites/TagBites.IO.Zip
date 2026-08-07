@@ -365,12 +365,12 @@ internal class ZipFileSystemOperations :
 
         private static string HashBytesToString(byte[] hash)
         {
-            var sb = new StringBuilder(hash.Length);
+            var sb = new StringBuilder(hash.Length * 2);
 
-            for (var i = 0; i < hash.Length; i++)
-                sb.Append(i.ToString("X2"));
+            foreach (var value in hash)
+                sb.Append(value.ToString("x2"));
 
-            return sb.ToString().ToLower();
+            return sb.ToString();
         }
     }
     private class ZipStaticDataSource(Stream stream) : IStaticDataSource
