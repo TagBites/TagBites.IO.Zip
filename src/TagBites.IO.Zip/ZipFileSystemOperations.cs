@@ -108,9 +108,17 @@ internal class ZipFileSystemOperations :
         _locker.EnterWrite();
         try
         {
-            var stream = ReadFileCore(source.FullName);
-            WriteFileCore(destination.FullName, stream, overwrite);
-            DeleteFileCore(source.FullName);
+            var destinationName = PathUtils.ToEntryName(destination.FullName);
+
+            if (!overwrite && File.GetEntry(destinationName) != null)
+                throw new IOException("File already exists.");
+
+            var entry = File.GetEntry(PathUtils.ToEntryName(source.FullName));
+
+            File.BeginUpdate();
+            File.Add(new ZipEntryDataSource(File, entry), destinationName, CompressionMethod.Stored);
+            File.Delete(entry);
+            File.CommitUpdate();
 
             return GetFileInfo(destination.FullName)!;
         }
