@@ -1,6 +1,6 @@
-namespace TagBites.IO.Zip;
+namespace TagBites.IO.Zip.Utils;
 
-internal class Locker
+internal class ReadWriteLocker
 {
     private readonly object _sync = new();
     private int _readerCount;

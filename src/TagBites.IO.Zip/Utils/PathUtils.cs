@@ -1,4 +1,4 @@
-namespace TagBites.IO.Zip;
+namespace TagBites.IO.Zip.Utils;
 
 internal static class PathUtils
 {
