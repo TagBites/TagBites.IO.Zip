@@ -23,8 +23,8 @@ This package is a provider for [TagBites.IO](https://github.com/TagBites/TagBite
 
 ### Archive passwords
 
-The optional password is passed straight to `SharpZipLib`. The encryption strength is whatever the archive uses; a legacy ZipCrypto archive is weak regardless of the password.
+The optional password is passed straight to `SharpZipLib`. The encryption strength is whatever the archive uses. A legacy ZipCrypto archive is weak regardless of the password.
 
 ### Untrusted archives
 
-Entry names come from the archive. This provider does not defend against a crafted archive with traversal names or a decompression bomb. Do not open an archive from an untrusted source into a directory you care about.
+Entry names come from the archive. This provider does not defend against a crafted archive with traversal names or a decompression bomb. Do not open an archive from an untrusted source into a directory that matters.
