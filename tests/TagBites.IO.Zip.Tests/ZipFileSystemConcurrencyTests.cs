@@ -2,20 +2,12 @@ using Xunit;
 
 namespace TagBites.IO.Zip.Tests;
 
-public class ZipFileSystemConcurrencyTests : IDisposable
+public class ZipFileSystemConcurrencyTests : ZipFileSystemTestBase
 {
-    private readonly string _archivePath = Path.Combine(AppContext.BaseDirectory, $"zip-{Guid.NewGuid():N}.zip");
-
-    public void Dispose()
-    {
-        if (System.IO.File.Exists(_archivePath))
-            System.IO.File.Delete(_archivePath);
-    }
-
     [Fact]
     public void OpenRead_TwoStreamsFromOneArchive_BothReadable()
     {
-        using var fileSystem = ZipFileSystem.Create(_archivePath);
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
         fileSystem.GetFile("report.txt").WriteAllText("first revision");
         fileSystem.GetFile("summary.txt").WriteAllText("second revision");
 
@@ -29,7 +21,7 @@ public class ZipFileSystemConcurrencyTests : IDisposable
     [Fact]
     public void OpenRead_StreamClosedOnAnotherThread_ReleasesTheArchive()
     {
-        using var fileSystem = ZipFileSystem.Create(_archivePath);
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
         fileSystem.GetFile("report.txt").WriteAllText("first revision");
 
         var stream = fileSystem.GetFile("report.txt").OpenRead();
@@ -45,7 +37,7 @@ public class ZipFileSystemConcurrencyTests : IDisposable
     [Fact]
     public void WriteAllText_WhileAStreamIsOpen_WaitsForItToClose()
     {
-        using var fileSystem = ZipFileSystem.Create(_archivePath);
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
         fileSystem.GetFile("report.txt").WriteAllText("first revision");
 
         using var stream = fileSystem.GetFile("report.txt").OpenRead();
@@ -63,5 +55,26 @@ public class ZipFileSystemConcurrencyTests : IDisposable
 
         Assert.True(writeFinished.Wait(TimeSpan.FromSeconds(5)));
         writer.Join();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Copy_WithinOneArchive_CopiesTheFileAsync(bool mounted)
+    {
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
+        fileSystem.GetFile("report.txt").WriteAllText("first revision");
+
+        var virtualDirectory = new VirtualDirectory { Entries = { new VirtualDirectoryEntry(fileSystem.GetDirectory("/"), "archive") } };
+        var root = mounted ? virtualDirectory.ToDirectory().GetDirectory("archive") : fileSystem.GetDirectory("/");
+
+        var copy = Task.Run(() => root.GetFile("report.txt").Copy(root.GetFile("2026/report.txt")));
+        await copy.WaitAsync(TimeSpan.FromSeconds(10));
+        var copyAsync = Task.Run(() => root.GetFile("report.txt").CopyAsync(root.GetFile("2027/report.txt")));
+        await copyAsync.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("first revision", fileSystem.GetFile("2026/report.txt").ReadAllText());
+        Assert.Equal("first revision", fileSystem.GetFile("2027/report.txt").ReadAllText());
+        Assert.True(fileSystem.GetFile("report.txt").Exists);
     }
 }

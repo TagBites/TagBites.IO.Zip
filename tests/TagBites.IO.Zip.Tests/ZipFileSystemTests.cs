@@ -2,20 +2,12 @@ using Xunit;
 
 namespace TagBites.IO.Zip.Tests;
 
-public class ZipFileSystemTests : IDisposable
+public class ZipFileSystemTests : ZipFileSystemTestBase
 {
-    private readonly string _archivePath = Path.Combine(AppContext.BaseDirectory, $"zip-{Guid.NewGuid():N}.zip");
-
-    public void Dispose()
-    {
-        if (System.IO.File.Exists(_archivePath))
-            System.IO.File.Delete(_archivePath);
-    }
-
     [Fact]
     public void Create_NewArchive_KindIsZip()
     {
-        using var fileSystem = ZipFileSystem.Create(_archivePath);
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
 
         Assert.Equal(KnowFileSystemKind.Zip, fileSystem.Kind);
     }
@@ -23,28 +15,28 @@ public class ZipFileSystemTests : IDisposable
     [Fact]
     public void Create_NewArchive_NameIsArchivePath()
     {
-        using var fileSystem = ZipFileSystem.Create(_archivePath);
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
 
-        Assert.Equal(_archivePath, fileSystem.Name);
+        Assert.Equal(ArchivePath, fileSystem.Name);
     }
 
     [Fact]
     public void Create_NonExistingPath_CreatesTheArchive()
     {
-        Assert.False(System.IO.File.Exists(_archivePath));
+        Assert.False(System.IO.File.Exists(ArchivePath));
 
-        using var fileSystem = ZipFileSystem.Create(_archivePath);
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
 
-        Assert.True(System.IO.File.Exists(_archivePath));
+        Assert.True(System.IO.File.Exists(ArchivePath));
     }
 
     [Fact]
     public void Create_ExistingArchive_OpensItInsteadOfReplacing()
     {
-        using (var fileSystem = ZipFileSystem.Create(_archivePath))
+        using (var fileSystem = ZipFileSystem.Create(ArchivePath))
             fileSystem.GetFile("file.txt").WriteAllText("content");
 
-        using var reopened = ZipFileSystem.Create(_archivePath);
+        using var reopened = ZipFileSystem.Create(ArchivePath);
 
         Assert.True(reopened.GetFile("file.txt").Exists);
     }
@@ -52,7 +44,7 @@ public class ZipFileSystemTests : IDisposable
     [Fact]
     public void Create_WithPassword_IsAccepted()
     {
-        using var fileSystem = ZipFileSystem.Create(_archivePath, "secret");
+        using var fileSystem = ZipFileSystem.Create(ArchivePath, "secret");
 
         Assert.Equal(KnowFileSystemKind.Zip, fileSystem.Kind);
     }
@@ -66,11 +58,19 @@ public class ZipFileSystemTests : IDisposable
     [Fact]
     public void Create_ReportsWriteSupport()
     {
-        using var fileSystem = ZipFileSystem.Create(_archivePath);
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
 
         Assert.True(fileSystem.Features.HasFlag(FileSystemFeatures.WriteOperations));
         Assert.True(fileSystem.Features.HasFlag(FileSystemFeatures.LastWriteTimeAttributes));
         Assert.False(fileSystem.Features.HasFlag(FileSystemFeatures.HiddenAttribute));
         Assert.False(fileSystem.Features.HasFlag(FileSystemFeatures.ReadOnlyAttribute));
+    }
+
+    [Fact]
+    public void Create_ReportsRootedPaths()
+    {
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
+
+        Assert.True(fileSystem.Features.HasFlag(FileSystemFeatures.RootedPaths));
     }
 }

@@ -17,7 +17,7 @@ internal class ZipFileSystemOperations :
     public string Kind => KnowFileSystemKind.Zip;
     public string Name => File.Name;
 
-    public FileSystemOperationsFeatures Features => FileSystemOperationsFeatures.LastWriteTimeAttributes | FileSystemOperationsFeatures.HierarchicalDirectories;
+    public FileSystemOperationsFeatures Features => FileSystemOperationsFeatures.LastWriteTimeAttributes | FileSystemOperationsFeatures.HierarchicalDirectories | FileSystemOperationsFeatures.RootedPaths;
 
     public ZipFileSystemOperations(string fullName, string? password = null)
     {
@@ -227,11 +227,32 @@ internal class ZipFileSystemOperations :
         _readWriteLocker.EnterRead();
         try
         {
-            return File.Cast<ZipEntry>()
-                .Where(x => PathUtils.IsDirectChild(x.Name, directoryName))
-                .Select(x => GetInfo(PathUtils.CombineFullName(directory.FullName, x.Name.Substring(directoryName.Length)), x))
-                .Cast<IFileSystemStructureLinkInfo>()
-                .ToList();
+            var links = new List<IFileSystemStructureLinkInfo>();
+            var directoryNames = new HashSet<string>(StringComparer.Ordinal);
+            var impliedDirectoryNames = new List<string>();
+
+            foreach (ZipEntry entry in File)
+            {
+                if (PathUtils.GetChildName(entry.Name, directoryName) is not { Length: > 0 } childName)
+                    continue;
+
+                var isDirectChild = entry.Name.Length - directoryName.Length - childName.Length <= 1;
+                if (isDirectChild)
+                {
+                    links.Add(GetInfo(PathUtils.CombineFullName(directory.FullName, childName), entry));
+
+                    if (entry.IsDirectory)
+                        directoryNames.Add(childName);
+                }
+                else
+                    impliedDirectoryNames.Add(childName);
+            }
+
+            foreach (var childName in impliedDirectoryNames)
+                if (directoryNames.Add(childName))
+                    links.Add(CreateImpliedDirectoryInfo(PathUtils.CombineFullName(directory.FullName, childName)));
+
+            return links;
         }
         finally
         {
@@ -274,25 +295,27 @@ internal class ZipFileSystemOperations :
     private ZipLinkInfo? GetDirectoryInfo(string fullName)
     {
         var directoryName = PathUtils.GetDirectoryCorrectName(fullName);
+        if (directoryName.Length == 0)
+            return CreateImpliedDirectoryInfo(fullName);
 
-        return directoryName.Length == 0
-            ? CreateRootInfo(fullName)
-            : GetInfo(directoryName) is { IsDirectory: true } info ? info : null;
+        if (File.GetEntry(directoryName) is { IsDirectory: true } entry)
+            return GetInfo(fullName, entry);
+
+        return HasEntriesUnder(directoryName)
+            ? CreateImpliedDirectoryInfo(fullName)
+            : null;
     }
     private ZipLinkInfo? GetInfo(string fullName)
     {
         var entryName = PathUtils.ToEntryName(fullName);
         if (entryName.Length == 0)
-            return CreateRootInfo(fullName);
+            return CreateImpliedDirectoryInfo(fullName);
 
-        if (File.GetEntry(entryName) is { } item)
-            return GetInfo(fullName, item);
-
-        return File.GetEntry(PathUtils.GetDirectoryCorrectName(fullName)) is { } directory
-            ? GetInfo(fullName, directory)
-            : null;
+        return File.GetEntry(entryName) is { } item
+            ? GetInfo(fullName, item)
+            : GetDirectoryInfo(fullName);
     }
-    private ZipLinkInfo CreateRootInfo(string fullName) => new(this, fullName) { IsDirectory = true };
+    private ZipLinkInfo CreateImpliedDirectoryInfo(string fullName) => new(this, fullName) { IsDirectory = true };
     private ZipLinkInfo GetInfo(string fullPath, ZipEntry line)
     {
         var item = new ZipLinkInfo(this, fullPath)
@@ -322,6 +345,7 @@ internal class ZipFileSystemOperations :
         }
     }
     private List<ZipEntry> GetEntriesUnder(string directoryName) => File.Cast<ZipEntry>().Where(x => x.Name.StartsWith(directoryName, StringComparison.Ordinal)).ToList();
+    private bool HasEntriesUnder(string directoryName) => File.Cast<ZipEntry>().Any(x => x.Name.StartsWith(directoryName, StringComparison.Ordinal));
 
     private class ZipLinkInfo(ZipFileSystemOperations owner, string fullName) : IFileLinkInfo
     {
