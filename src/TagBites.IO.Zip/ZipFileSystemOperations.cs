@@ -12,6 +12,8 @@ internal class ZipFileSystemOperations :
     IFileSystemFeatureSupport,
     IDisposable
 {
+    private const int UnixTimeExtraField = 0x5455;
+
     private readonly ReadWriteLocker _readWriteLocker = new();
     private ZipFile File { get; }
 
@@ -82,9 +84,11 @@ internal class ZipFileSystemOperations :
         if (!overwrite && entries.Count > 0)
             throw new IOException("File already exists.");
 
+        using var bufferedStream = stream.CanSeek ? null : DelayWriteStream.CreateUsingTempFile(stream.CopyTo);
+
         File.BeginUpdate();
         DeleteEntries(entries);
-        File.Add(new ZipStaticDataSource(stream), entryName, CompressionMethod.Stored);
+        File.Add(new ZipStaticDataSource(bufferedStream ?? stream), entryName, CompressionMethod.Stored);
         File.CommitUpdate();
     }
 
@@ -278,20 +282,8 @@ internal class ZipFileSystemOperations :
         _readWriteLocker.EnterWrite();
         try
         {
-            if (metadata.LastWriteTime.HasValue && File.GetEntry(entryName) is { } entry)
-            {
-                entry.DateTime = metadata.LastWriteTime.Value;
-
-                File.BeginUpdate();
-                File.Delete(entry);
-
-                if (isDirectory)
-                    File.Add(entry);
-                else
-                    File.Add(new ZipEntryDataSource(File, entry), entry);
-
-                File.CommitUpdate();
-            }
+            if (metadata.LastWriteTime is { } lastWriteTime)
+                SetLastWriteTimeCore(entryName, isDirectory, lastWriteTime);
 
             return (isDirectory ? GetDirectoryInfo(link.FullName) : GetFileInfo(link.FullName))!;
         }
@@ -299,6 +291,53 @@ internal class ZipFileSystemOperations :
         {
             _readWriteLocker.ExitWrite();
         }
+    }
+    private void SetLastWriteTimeCore(string entryName, bool isDirectory, DateTime lastWriteTime)
+    {
+        if (FindEntry(entryName) is not { } entry)
+        {
+            if (isDirectory && entryName.Length > 0 && HasEntriesUnder(entryName))
+            {
+                File.BeginUpdate();
+                File.Add(new ZipEntry(entryName) { DateTime = lastWriteTime, Size = 0, CompressedSize = 0 });
+                File.CommitUpdate();
+            }
+
+            return;
+        }
+
+        var changedEntry = (ZipEntry)entry.Clone();
+        changedEntry.DateTime = lastWriteTime;
+
+        var extraData = new ZipExtraData(changedEntry.ExtraData);
+        if (extraData.Delete(UnixTimeExtraField))
+            changedEntry.ExtraData = extraData.GetEntryData();
+
+        File.BeginUpdate();
+        File.Delete(entry);
+
+        if (isDirectory)
+            File.Add(changedEntry);
+        else
+            File.Add(new ZipEntryDataSource(File, entry), CreateRewrittenEntry(changedEntry));
+
+        File.CommitUpdate();
+    }
+    private static ZipEntry CreateRewrittenEntry(ZipEntry entry)
+    {
+        return new ZipEntry(entry.Name)
+        {
+            DateTime = entry.DateTime,
+            Size = entry.Size,
+            Crc = entry.Crc,
+            CompressionMethod = entry.Size == 0 ? CompressionMethod.Stored : entry.CompressionMethod,
+            AESKeySize = entry.AESKeySize,
+            IsUnicodeText = entry.IsUnicodeText,
+            HostSystem = entry.HostSystem,
+            ExternalFileAttributes = entry.ExternalFileAttributes,
+            ExtraData = entry.ExtraData,
+            Comment = entry.Comment
+        };
     }
 
     private ZipLinkInfo? GetFileInfo(string fullName) => GetInfo(fullName) is { IsDirectory: false } info ? info : null;

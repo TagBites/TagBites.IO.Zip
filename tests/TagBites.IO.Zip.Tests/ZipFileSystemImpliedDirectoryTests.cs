@@ -70,6 +70,19 @@ public class ZipFileSystemImpliedDirectoryTests : ZipFileSystemTestBase
     }
 
     [Fact]
+    public void UpdateMetadata_DirectoryWithoutEntry_ChangesTheLastWriteTime()
+    {
+        CreateArchive(("lib/notes.txt", "notes"));
+        using var fileSystem = ZipFileSystem.Create(ArchivePath);
+        var lastWriteTime = new DateTime(2026, 3, 14, 9, 30, 0);
+
+        fileSystem.GetDirectory("lib").UpdateMetadata(new FileSystemLinkMetadata { LastWriteTime = lastWriteTime });
+
+        Assert.Equal(lastWriteTime, fileSystem.GetDirectory("lib").ModifyTime);
+        Assert.Equal(["lib/notes.txt=notes"], GetContent(fileSystem));
+    }
+
+    [Fact]
     public void Delete_LinksOfDeletedParent_RestoresNoDirectory()
     {
         CreateArchive(("docs/notes.txt", "notes"), ("docs/2026/january.txt", "january"), ("summary.txt", "summary"));
