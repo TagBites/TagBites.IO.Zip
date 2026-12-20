@@ -256,7 +256,7 @@ internal class ZipFileSystemOperations :
                     continue;
 
                 var childFileEntryName = directoryName + childName;
-                var childEntryName = entryName == childFileEntryName ? entryName : childFileEntryName + Path.AltDirectorySeparatorChar;
+                var childEntryName = entryName == childFileEntryName ? entryName : childFileEntryName + PathUtils.DirectorySeparator;
                 var childEntry = entryName == childEntryName ? entry : null;
 
                 if (!children.TryGetValue(childEntryName, out var child) || IsBetterMatch(childEntry, child.Entry, entryName))
@@ -364,7 +364,6 @@ internal class ZipFileSystemOperations :
             ? GetInfo(fullName, item)
             : GetDirectoryInfo(fullName);
     }
-    private ZipLinkInfo CreateImpliedDirectoryInfo(string fullName) => new(this, fullName) { IsDirectory = true };
     private ZipLinkInfo GetInfo(string fullPath, ZipEntry line)
     {
         var item = new ZipLinkInfo(this, fullPath)
@@ -377,6 +376,7 @@ internal class ZipFileSystemOperations :
 
         return item;
     }
+    private ZipLinkInfo CreateImpliedDirectoryInfo(string fullName) => new(this, fullName) { IsDirectory = true };
 
     public void Dispose() => ((IDisposable)File).Dispose();
 
@@ -407,8 +407,8 @@ internal class ZipFileSystemOperations :
     private static string GetEntryName(ZipEntry entry)
     {
         var name = PathUtils.NormalizeEntryName(entry.Name);
-        return entry.IsDirectory && name.Length > 0 && name[name.Length - 1] != Path.AltDirectorySeparatorChar
-            ? name + Path.AltDirectorySeparatorChar
+        return entry.IsDirectory && name.Length > 0 && name[name.Length - 1] != PathUtils.DirectorySeparator
+            ? name + PathUtils.DirectorySeparator
             : name;
     }
 
@@ -426,7 +426,7 @@ internal class ZipFileSystemOperations :
         if (!GetEntriesUnder(parentName).Any(x => !IsRemoved(GetEntryName(x))))
             File.AddDirectory(parentName);
 
-        bool IsRemoved(string name) => name == removedName || removedName[removedName.Length - 1] == Path.AltDirectorySeparatorChar && name.StartsWith(removedName, StringComparison.Ordinal);
+        bool IsRemoved(string name) => name == removedName || removedName[removedName.Length - 1] == PathUtils.DirectorySeparator && name.StartsWith(removedName, StringComparison.Ordinal);
     }
 
     private class ZipLinkInfo(ZipFileSystemOperations owner, string fullName) : IFileLinkInfo
@@ -473,6 +473,6 @@ internal class ZipFileSystemOperations :
     private class EntryNameTransform : INameTransform
     {
         public string TransformFile(string name) => name;
-        public string TransformDirectory(string name) => name.TrimEnd(Path.AltDirectorySeparatorChar) + Path.AltDirectorySeparatorChar;
+        public string TransformDirectory(string name) => name.TrimEnd(PathUtils.DirectorySeparator) + PathUtils.DirectorySeparator;
     }
 }
